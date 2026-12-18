@@ -1,0 +1,40 @@
+name: Publish Windows release
+on:
+  push:
+    branches: ['delivery/v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: windows-publish
+jobs:
+  publish:
+    if: startsWith(github.ref, 'refs/heads/delivery/v') && github.repository == 'Yu817/YuRelay-Releases'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify installer and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#delivery/}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          file=YuRelay-Next-Setup-x64.exe
+          cat delivery/part-* > "$file"
+          expected="$(cat delivery/sha256)"
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          sha256sum "$file" > SHA256SUMS.txt
+          [[ "$(cut -d' ' -f1 SHA256SUMS.txt)" == "$expected" ]]
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[0].tag_name // "v0.0.0"')
+          [[ "$(printf '%s\n' "$tag" "$latest" | sort -V | tail -1)" == "$tag" ]]
+          printf '下載 **%s** 安裝或更新 Windows x64 版。更新前請先結束 YuRelay Next。\n\n[安裝與使用說明](https://github.com/Yu817/YuRelay-Releases#readme)\n\nSHA-256\n\n    %s\n' "$file" "$expected" > notes.md
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$file" SHA256SUMS.txt --target main --title "YuRelay Next $tag" --notes-file notes.md --latest
+          fi
+          digest=$(gh release view "$tag" --json assets --jq '.assets[] | select(.name=="YuRelay-Next-Setup-x64.exe") | .digest')
+          [[ "$digest" == "sha256:$expected" ]]
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$GITHUB_REF_NAME"
+
